@@ -329,3 +329,4 @@ terminal_spec.json
 
 # Local temporary fixtures and screenshots
 /tmp/
+/artifacts/
