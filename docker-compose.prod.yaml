@@ -456,7 +456,7 @@ services:
       - owui-network
 
   open-webui:
-    image: ghcr.io/jlgill/gillson-open-webui:v0.13.3
+    image: ghcr.io/jlgill/gillson-open-webui:v0.13.5
     container_name: owui-app
     entrypoint: ["/bin/sh", "/app/owui-oauth-entrypoint.sh"]
     command: ["bash", "start.sh"]
