@@ -1,0 +1,26 @@
+<clickhouse>
+    <!--
+      Disable query profiling for the default profile.
+
+      The container default is 1s for both the real-time and CPU profilers
+      (query_profiler_real_time_period_ns = query_profiler_cpu_time_period_ns = 1000000000).
+      Combined with Langfuse's high-frequency insert workload, every insert produced
+      profiler stack-trace samples that fanned out into system.trace_log — 123 million
+      rows in a single day at peak. Setting both to 0 stops sampling at the source.
+
+      memory_profiler_step (default 4 MiB) writes a Memory/MemoryPeak trace every 4 MiB
+      allocated — measured at ~880 rows/second across just 57 queries while the
+      query profilers were already off. Setting it to 0 stops that source too.
+
+      Lives in users.d (not config.d) because <profiles> is a user-level setting.
+      replace="replace" is required so the default profile's existing entries are
+      overridden rather than merged ambiguously.
+    -->
+    <profiles>
+        <default replace="replace">
+            <query_profiler_real_time_period_ns>0</query_profiler_real_time_period_ns>
+            <query_profiler_cpu_time_period_ns>0</query_profiler_cpu_time_period_ns>
+            <memory_profiler_step>0</memory_profiler_step>
+        </default>
+    </profiles>
+</clickhouse>

@@ -1,0 +1,68 @@
+<clickhouse>
+    <!--
+      Retention for ClickHouse's OWN system log tables.
+
+      Why this file exists: with no TTL, system.trace_log grew to 86.7 GiB / 3.77 billion
+      rows and system.text_log to 14.9 GiB, driving ~490 GB of lifetime disk writes and
+      constant multi-hour part merges (observed merges running 4905s and 2960s elapsed).
+      The actual Langfuse payload (traces + observations) is under 1 GiB, so ~99% of this
+      ClickHouse instance's I/O was self-monitoring noise.
+
+      Constraints learned from the server source:
+        * A table that declares <engine> must carry its TTL INSIDE the engine string.
+          A sibling <ttl> is rejected at startup with BAD_ARGUMENTS (code 36).
+          opentelemetry_span_log is the only such table here.
+        * Only add sections for logs this image actually enables. Adding a section for a
+          log that is otherwise absent can cause it to be created.
+
+      TTLs are only honored at table-creation time. Existing oversized tables must be
+      dropped (and are recreated from this config) or altered with MODIFY TTL.
+    -->
+    <trace_log>
+        <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+    </trace_log>
+
+    <text_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+        <!-- Container default is 'trace'; warning keeps the volume sane. -->
+        <level>warning</level>
+    </text_log>
+
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_log>
+
+    <query_thread_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_thread_log>
+
+    <part_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </part_log>
+
+    <metric_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </metric_log>
+
+    <asynchronous_metric_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </asynchronous_metric_log>
+
+    <opentelemetry_span_log>
+        <!-- TTL must live inside the engine string (this table has a custom engine). -->
+        <engine>
+            engine MergeTree
+            partition by toYYYYMM(finish_date)
+            order by (finish_date, finish_time_us)
+            ttl finish_date + INTERVAL 7 DAY DELETE
+        </engine>
+    </opentelemetry_span_log>
+
+    <!--
+      Server-wide memory profiler. Default 4 MiB writes a Memory/MemoryPeak trace with an
+      empty query_id at every peak allocation step — this is the writer that survives
+      setting the profile-level memory_profiler_step to 0, because it is a server
+      (not query/profile) setting. Zero disables it.
+    -->
+    <total_memory_profiler_step>0</total_memory_profiler_step>
+</clickhouse>
