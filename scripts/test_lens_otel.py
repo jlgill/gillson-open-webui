@@ -158,6 +158,32 @@ class LensTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool["gen_ai.tool.call.arguments"], '{"q":"x"}')
         self.assertEqual(tool["gen_ai.tool.call.result"], "y" * 1000 + "\n[truncated 500 characters]")
 
+    async def test_eval_identity_attributes(self):
+        self.filter.valves.enabled = True
+
+        def root(name):
+            return next(s for s in self.sink.get_finished_spans() if s.name == name).attributes
+
+        async def run(name, **env):
+            meta = dict(self.meta, message_id=name)
+            with patch.dict("os.environ", env, clear=False):
+                await self.start(meta, name)
+            await self.filter.outlet(self.body, meta)
+
+        await run("from-env", WEBUI_BUILD_HASH="abc123")
+        self.assertEqual(root("from-env")["agent.version"], "abc123")
+        self.assertEqual(root("from-env")["deployment.environment"], "lens-eval")
+        self.filter.valves.agent_version = "override-sha"
+        self.filter.valves.deployment_environment = "staging"
+        await run("explicit")
+        self.assertEqual(root("explicit")["agent.version"], "override-sha")
+        self.assertEqual(root("explicit")["deployment.environment"], "staging")
+        self.filter.valves.agent_version = ""
+        self.filter.valves.deployment_environment = ""
+        await run("dev", WEBUI_BUILD_HASH="dev-build", DEPLOYMENT_ENVIRONMENT="")
+        self.assertNotIn("agent.version", root("dev"))
+        self.assertNotIn("deployment.environment", root("dev"))
+
     async def test_unsaved_chats_are_not_traced(self):
         self.filter.valves.enabled = True
         for chat in ("local", "local:abc", "temporary:abc", "channel:abc"):

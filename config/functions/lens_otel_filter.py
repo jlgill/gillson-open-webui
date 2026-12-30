@@ -1,11 +1,12 @@
 """
 title: Lens workspace agent tracing
 description: Agent and tool spans for Lens using Open WebUI's OpenTelemetry provider. Content capture is opt-in.
-version: 0.2.1
+version: 0.2.2
 """
 
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -112,6 +113,14 @@ class Filter:
         webui_url: str = Field(
             default="", description="Public https address of Open WebUI, to link each trace to its chat."
         )
+        agent_version: str = Field(
+            default="",
+            description="Build SHA stamped as agent.version on the root span; defaults to WEBUI_BUILD_HASH when empty or dev-build.",
+        )
+        deployment_environment: str = Field(
+            default="lens-eval",
+            description="Stamped as deployment.environment on the root span; set to 'lens-eval' for eval runs (falls back to DEPLOYMENT_ENVIRONMENT when empty).",
+        )
 
     def __init__(self):
         self.valves = self.Valves()
@@ -182,6 +191,14 @@ class Filter:
             "owui.message_id": key[1],
             "owui.chat_id": key[0],
         }
+        # Lens requires these on the root to join the trace to its eval agent run.
+        build = self.valves.agent_version or os.getenv("WEBUI_BUILD_HASH", "")
+        build = build.strip()
+        if build and build != "dev-build":
+            attrs["agent.version"] = build
+        environment = (self.valves.deployment_environment or os.getenv("DEPLOYMENT_ENVIRONMENT", "")).strip()
+        if environment:
+            attrs["deployment.environment"] = environment
         source_chat = key[0]
         for label, ids in (
             ("available", (info.get("meta") or {}).get("skillIds")),

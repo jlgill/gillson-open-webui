@@ -59,6 +59,12 @@ the Langfuse filter and custom correlator:
    approval resumes, parallel tool failures, and foreground/background delegation.
    `owui.tool_wall_ms` counts overlapping measured intervals once; `owui.tool_work_ms`
    sums them. Estimates are excluded. Skill loading does not imply execution.
+   Lens eval runs also require `gen_ai.agent.id` / `gen_ai.agent.name` (from the
+   selected workspace model), `deployment.environment` and `agent.version` on the
+   root span. Set the `deployment_environment` valve to `lens-eval` for eval runs
+   and the `agent_version` valve to the real build SHA; when left empty,
+   `WEBUI_BUILD_HASH` is used and `dev-build` is omitted. Both are stamped into the
+   root `attrs`; mismatches make Lens record the trial as an error.
 
 For approved [investigations](https://github.com/BerriAI/lens/blob/v0.13.0/docs/analysis.md)
 and [model signals](https://github.com/BerriAI/lens/blob/v0.13.0/docs/signals.md),
