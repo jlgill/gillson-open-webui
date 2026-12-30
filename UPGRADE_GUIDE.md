@@ -45,8 +45,14 @@ the Langfuse filter and custom correlator:
 3. Install [lens_otel_filter.py](config/functions/lens_otel_filter.py) as an
    Open WebUI Filter Function. Enable its `enabled` valve only for a pilot
    with two workspace models sharing a base model. No Langfuse SDK is needed.
-   The filter records identifiers, names, status and timings, not prompts,
-   responses, arguments or results. Leave content analysis disabled.
+   By default the filter records identifiers, names, status and timings only.
+   Its `capture_content` valve adds prompts, responses, tool arguments and
+   results, truncated at `max_content_chars` but not redacted. `webui_url`
+   links each trace to its chat. Temporary and channel chats are not traced.
+   The overlay keeps LiteLLM's model messages for every traced turn, whatever
+   the valve says; remove the two `gen_ai.*.messages` keys to stop that.
+   Filter content also reaches your other trace exporters unless their
+   pipeline deletes it. Leave content analysis disabled.
 4. Verify distinct agent names, a shared base model, and an unbroken
    step -> HTTP client -> gateway -> model chain. Match `litellm.call_id`
    against native spend records; do not add a second model exporter. Verify

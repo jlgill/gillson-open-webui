@@ -130,8 +130,41 @@ class LensTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(spans["query"].start_time, 1700000000000000000)
         self.assertEqual(spans["agent"].attributes["owui.tool_wall_ms"], 125)
 
+    async def test_content_capture_and_source_link(self):
+        self.filter.valves.enabled = True
+        self.filter.valves.capture_content = True
+        self.filter.valves.max_content_chars = 1000
+        self.filter.valves.webui_url = "https://owui.example/"
+        self.body["messages"] = [
+            {"role": "user", "content": "old"},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "user", "content": [{"type": "text", "text": "ask"}, {"type": "image_url", "image_url": "IMG"}]},
+        ]
+        await self.start(self.meta, "agent")
+        output = [
+            {"type": "function_call", "call_id": "a", "name": "lookup", "arguments": '{"q":"x"}'},
+            {"type": "function_call_output", "call_id": "a", "output": [{"type": "input_text", "text": "y" * 1500}]},
+        ]
+        await self.filter.outlet(
+            {"messages": [{"role": "assistant", "content": "answer", "output": output}]}, self.meta
+        )
+        spans = {s.name: s for s in self.sink.get_finished_spans()}
+        root = spans["agent"].attributes
+        self.assertEqual((root["input.value"], root["output.value"]), ("ask", "answer"))
+        self.assertEqual(root["agent.source.url"], "https://owui.example/c/chat")
+        tool = spans["lookup"].attributes
+        self.assertEqual(tool["gen_ai.tool.call.arguments"], '{"q":"x"}')
+        self.assertEqual(tool["gen_ai.tool.call.result"], "y" * 1000 + "\n[truncated 500 characters]")
+
+    async def test_unsaved_chats_are_not_traced(self):
+        self.filter.valves.enabled = True
+        for chat in ("local", "local:abc", "temporary:abc", "channel:abc"):
+            await self.start({"chat_id": chat, "session_id": "s", "message_id": "m"}, "agent")
+        self.assertFalse(self.filter.turns)
+
     async def test_delegation(self):
         self.filter.valves.enabled = True
+        self.filter.valves.webui_url = "https://owui.example"
         await self.start(self.meta, "caller")
         parent = trace.get_current_span().get_span_context()
         for mode in ("foreground", "background"):
@@ -144,6 +177,7 @@ class LensTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(trace.get_current_span().get_span_context(), parent)
         await self.filter.outlet(self.body, self.meta)
         spans = {s.name: s for s in self.sink.get_finished_spans()}
+        self.assertEqual(spans["background"].attributes["agent.source.url"], "https://owui.example/c/chat")
         self.assertEqual(spans["foreground"].parent, parent)
         self.assertNotEqual(spans["background"].context.trace_id, parent.trace_id)
         self.assertEqual(spans["background"].links[0].context, parent)

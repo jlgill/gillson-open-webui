@@ -24,7 +24,8 @@ processors:
         keep_keys(span.attributes, ["gen_ai.request.model", "gen_ai.response.model",
         "gen_ai.response.id", "gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name",
         "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.total_tokens",
-        "gen_ai.usage.cache_read.input_tokens", "litellm.call_id", "litellm.attempted_retries",
+        "gen_ai.usage.cache_read.input_tokens", "gen_ai.input.messages", "gen_ai.output.messages",
+        "litellm.call_id", "litellm.attempted_retries",
         "litellm.attempted_fallbacks", "http.status_code", "http.response.status_code"])
         where scope.name != "open_webui.lens"
       - set(span.attributes["owui.lens"], "true") where scope.name == "open_webui.lens"
@@ -41,15 +42,16 @@ processors:
           values: ["true"]
   batch/lens:
     timeout: 2s
-    send_batch_size: 128
-    send_batch_max_size: 256
+    # One model span can carry ~1 MB of message history; keep uploads small.
+    send_batch_size: 8
+    send_batch_max_size: 8
 exporters:
   otlphttp/lens:
     traces_endpoint: http://gillson-litellm:4000/v1/traces
     headers:
       Authorization: "Bearer ${env:LENS_INGEST_KEY}"
     sending_queue:
-      queue_size: 256
+      queue_size: 128
       num_consumers: 2
     retry_on_failure:
       max_elapsed_time: 60s

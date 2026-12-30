@@ -1,7 +1,7 @@
 """
 title: Lens workspace agent tracing
-description: Metadata-only agent and tool spans using Open WebUI's OpenTelemetry provider.
-version: 0.1.0
+description: Agent and tool spans for Lens using Open WebUI's OpenTelemetry provider. Content capture is opt-in.
+version: 0.2.0
 """
 
 import json
@@ -45,6 +45,21 @@ def turn_key(metadata, body):
     return (chat, message) if isinstance(chat, str) and isinstance(message, str) and chat and message else None
 
 
+def saved_chat(chat):
+    return (
+        isinstance(chat, str)
+        and chat not in ("", "local")
+        and not chat.startswith(("temporary:", "local:", "channel:", "folder:"))
+    )
+
+
+def text_of(content):
+    """Text parts only, so images and files are never exported."""
+    if isinstance(content, list):
+        return "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+    return content
+
+
 def epoch(value):
     if type(value) not in (float, int) or not 0 < value < 1e14:
         return None
@@ -73,9 +88,7 @@ def timing(call, result, step):
 def failed(call, result):
     if any(item.get("status") in ("failed", "error", "incomplete", "cancelled") for item in (call, result)):
         return True
-    output = result.get("output")
-    if isinstance(output, list):
-        output = "".join(str(p.get("text", "")) for p in output if isinstance(p, dict))
+    output = text_of(result.get("output"))
     if isinstance(output, str):
         output = output.strip()
         if output.lower().startswith(("error:", "exception:")):
@@ -92,12 +105,29 @@ class Filter:
     class Valves(BaseModel):
         enabled: bool = False
         turn_ttl_seconds: int = Field(default=3600, ge=60)
+        capture_content: bool = Field(
+            default=False, description="Send prompts, responses, tool arguments and tool results to Lens."
+        )
+        max_content_chars: int = Field(default=32000, ge=1000, description="Truncation limit per captured value.")
+        webui_url: str = Field(
+            default="", description="Public https address of Open WebUI, to link each trace to its chat."
+        )
 
     def __init__(self):
         self.valves = self.Valves()
         self.tracer = trace.get_tracer("open_webui.lens")
         self.turns: dict[tuple[str, str], Turn] = {}
         self.active = context.create_key("lens_step")
+
+    def _capture(self, span, key, value):
+        if not self.valves.capture_content or value in (None, ""):
+            return
+        if not isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=False, default=str)
+        excess = len(value) - self.valves.max_content_chars
+        if excess > 0:
+            value = f"{value[: self.valves.max_content_chars]}\n[truncated {excess} characters]"
+        span.set_attribute(key, value)
 
     def _restore(self, turn):
         # A streaming task can inherit the request context, but not reset its token.
@@ -119,6 +149,10 @@ class Filter:
         key = turn_key(meta, body)
         if not key:
             log.debug("Lens: no stable turn identity")
+            return body
+        chat_id = meta.get("chat_id") or body.get("chat_id")
+        # The collector keeps model messages for any traced turn, so unsaved chats are not traced at all.
+        if not saved_chat(chat_id):
             return body
         now = time.time_ns()
         for old_key, old in list(self.turns.items()):
@@ -144,9 +178,9 @@ class Filter:
             "gen_ai.agent.name": name,
             "owui.base_model": str(info.get("base_model_id") or agent),
             "owui.message_id": key[1],
+            "owui.chat_id": key[0],
         }
-        if (meta.get("chat_id") or body.get("chat_id")) not in (None, "local"):
-            attrs["owui.chat_id"] = key[0]
+        source_chat = key[0]
         for label, ids in (
             ("available", (info.get("meta") or {}).get("skillIds")),
             ("activated", body.get("skill_ids")),
@@ -156,7 +190,7 @@ class Filter:
 
         parent = context.Context()
         links = []
-        if meta.get("internal") and meta.get("chat_id") not in (None, "local"):
+        if meta.get("internal"):
             from open_webui.models.chats import Chats
 
             try:
@@ -166,6 +200,8 @@ class Filter:
                 return body
             details = getattr(chat, "meta", None) or {}
             if details.get("type") == "subagent":
+                # Subagent chats are internal; link to the conversation the user actually sees.
+                source_chat = details.get("parent_chat_id") or source_chat
                 parent_key = (details.get("parent_chat_id"), details.get("parent_message_id"))
                 caller = self.turns.get(parent_key)
                 attrs["owui.delegation"] = "background" if details.get("mode") == "background" else "foreground"
@@ -178,8 +214,13 @@ class Filter:
                 else:
                     attrs["owui.parent_missing"] = True
                     log.warning("Lens: subagent parent not active in this worker")
+        if self.valves.webui_url:
+            attrs["agent.source.type"] = "custom"
+            attrs["agent.source.url"] = f"{self.valves.webui_url.rstrip('/')}/c/{source_chat}"
         root = self.tracer.start_span(name, context=parent, attributes=attrs, links=links, start_time=now)
         if root.is_recording():
+            user = next((m for m in reversed(body.get("messages") or []) if m.get("role") == "user"), {})
+            self._capture(root, "input.value", text_of(user.get("content")))
             self.turns[key] = Turn(root, now)
         return body
 
@@ -308,6 +349,12 @@ class Filter:
             span = self.tracer.start_span(
                 name, context=trace.set_span_in_context(step.span), attributes=attrs, start_time=start
             )
+            self._capture(
+                span,
+                "gen_ai.tool.call.arguments",
+                call.get("arguments") or (call.get("function") or {}).get("arguments"),
+            )
+            self._capture(span, "gen_ai.tool.call.result", text_of(item.get("output")))
             if error:
                 failures += 1
                 span.set_status(StatusCode.ERROR, "tool failed")
@@ -337,6 +384,7 @@ class Filter:
             assistant = next((m for m in reversed(body.get("messages") or []) if m.get("role") == "assistant"), {})
             if assistant.get("error") or body.get("error"):
                 turn.root.set_status(StatusCode.ERROR, "assistant error")
+            self._capture(turn.root, "output.value", text_of(assistant.get("content")))
             if self.valves.enabled and turn.steps:
                 self._tools(turn, assistant.get("output") or [])
         finally:
