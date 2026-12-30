@@ -1,0 +1,61 @@
+# Merge with the base collector configuration using a second --config.
+processors:
+  filter/lens:
+    error_mode: propagate
+    traces:
+      span:
+        - >-
+          instrumentation_scope.name != "open_webui.lens" and
+          not (instrumentation_scope.name == "litellm" and
+          (name == "Received Proxy Server Request" or attributes["gen_ai.request.model"] != nil)) and
+          not (kind == SPAN_KIND_CLIENT and
+          IsMatch(name, "^POST https?://(gillson-)?litellm(:4000)?/(v1/)?(chat/completions|responses|messages)$"))
+      spanevent:
+        - 'true'
+  transform/lens:
+    error_mode: propagate
+    trace_statements:
+      - keep_keys(resource.attributes, ["service.name"])
+      - keep_keys(scope.attributes, [])
+      - set(span.status.message, "")
+      - set(span.name, "Gateway request") where span.kind == SPAN_KIND_CLIENT and scope.name != "open_webui.lens"
+      - set(span.name, "Model inference") where scope.name == "litellm" and span.attributes["gen_ai.request.model"] != nil
+      - >-
+        keep_keys(span.attributes, ["gen_ai.request.model", "gen_ai.response.model",
+        "gen_ai.response.id", "gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name",
+        "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.total_tokens",
+        "gen_ai.usage.cache_read.input_tokens", "litellm.call_id", "litellm.attempted_retries",
+        "litellm.attempted_fallbacks", "http.status_code", "http.response.status_code"])
+        where scope.name != "open_webui.lens"
+      - set(span.attributes["owui.lens"], "true") where scope.name == "open_webui.lens"
+  tail_sampling/lens:
+    decision_wait: 10s
+    num_traces: 5000
+    decision_cache:
+      sampled_cache_size: 50000
+    policies:
+      - name: workspace-turns
+        type: string_attribute
+        string_attribute:
+          key: owui.lens
+          values: ["true"]
+  batch/lens:
+    timeout: 2s
+    send_batch_size: 128
+    send_batch_max_size: 256
+exporters:
+  otlphttp/lens:
+    traces_endpoint: http://gillson-litellm:4000/v1/traces
+    headers:
+      Authorization: "Bearer ${env:LENS_INGEST_KEY}"
+    sending_queue:
+      queue_size: 256
+      num_consumers: 2
+    retry_on_failure:
+      max_elapsed_time: 60s
+service:
+  pipelines:
+    traces/lens:
+      receivers: [otlp]
+      processors: [filter/lens, transform/lens, tail_sampling/lens, batch/lens]
+      exporters: [otlphttp/lens]

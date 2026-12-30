@@ -26,6 +26,41 @@ This guide documents how to safely upgrade Open WebUI when running with Docker a
 
 Primary compose file: `docker-compose.prod.yaml`
 
+## Optional Lens tracing pilot (separate from the Langfuse stack)
+
+This repository's production Compose file does not provision Lens. For an existing
+Lens-enabled LiteLLM gateway, use the following opt-in path instead of enabling
+the Langfuse filter and custom correlator:
+
+1. Enable native Open WebUI OTEL tracing and LiteLLM's `otel` callback. Send
+   both to the **same collector instance** with the `otlp` receiver. Keep W3C
+   trace context propagation and the default `litellm` tracer name enabled.
+2. Mount [lens-otel.yaml](config/lgtm/lens-otel.yaml) read-only and append
+   `--config=/lens-otel.yaml` after the collector's existing `--config` argument.
+   This adds a separate trace pipeline; it does not sanitize other exporters.
+   Set `LENS_INGEST_KEY` in the collector from a dedicated scoped virtual key,
+   never the master or analysis key. Verify the internal gateway hostname
+   (`gillson-litellm:4000`), client URL matcher and network before starting.
+   Validate the merged config with `otelcol-contrib validate` first.
+3. Install [lens_otel_filter.py](config/functions/lens_otel_filter.py) as an
+   Open WebUI Filter Function. Enable its `enabled` valve only for a pilot
+   with two workspace models sharing a base model. No Langfuse SDK is needed.
+   The filter records identifiers, names, status and timings, not prompts,
+   responses, arguments or results. Leave content analysis disabled.
+4. Verify distinct agent names, a shared base model, and an unbroken
+   step -> HTTP client -> gateway -> model chain. Match `litellm.call_id`
+   against native spend records; do not add a second model exporter. Verify
+   approval resumes, parallel tool failures, and foreground/background delegation.
+   `owui.tool_wall_ms` counts overlapping measured intervals once; `owui.tool_work_ms`
+   sums them. Estimates are excluded. Skill loading does not imply execution.
+
+Run `python -m unittest scripts.test_lens_otel` from the repository root.
+Turn state is process-local: use one worker for the pilot. Turns without stable
+chat/session and message IDs are skipped. The collector uses the early preparation
+span and a bounded tail-sampling cache; delayed or split traces can lose spans.
+Retry/fallback counters require gateway support. Roll back by disabling the
+function and removing only the additional collector config and its key.
+
 ## Pre-Upgrade Checklist
 
 - [ ] Check the [CHANGELOG](CHANGELOG.md) for breaking changes
