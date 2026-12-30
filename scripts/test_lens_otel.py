@@ -150,9 +150,11 @@ class LensTests(unittest.IsolatedAsyncioTestCase):
         )
         spans = {s.name: s for s in self.sink.get_finished_spans()}
         root = spans["agent"].attributes
+        self.assertEqual(root["openinference.span.kind"], "AGENT")
         self.assertEqual((root["input.value"], root["output.value"]), ("ask", "answer"))
         self.assertEqual(root["agent.source.url"], "https://owui.example/c/chat")
         tool = spans["lookup"].attributes
+        self.assertNotIn("openinference.span.kind", tool)
         self.assertEqual(tool["gen_ai.tool.call.arguments"], '{"q":"x"}')
         self.assertEqual(tool["gen_ai.tool.call.result"], "y" * 1000 + "\n[truncated 500 characters]")
 

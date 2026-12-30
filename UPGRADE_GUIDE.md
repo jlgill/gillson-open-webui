@@ -52,13 +52,23 @@ the Langfuse filter and custom correlator:
    The overlay keeps LiteLLM's model messages for every traced turn, whatever
    the valve says; remove the two `gen_ai.*.messages` keys to stop that.
    Filter content also reaches your other trace exporters unless their
-   pipeline deletes it. Leave content analysis disabled.
+   pipeline deletes it. Leave content analysis disabled during the pilot.
 4. Verify distinct agent names, a shared base model, and an unbroken
    step -> HTTP client -> gateway -> model chain. Match `litellm.call_id`
    against native spend records; do not add a second model exporter. Verify
    approval resumes, parallel tool failures, and foreground/background delegation.
    `owui.tool_wall_ms` counts overlapping measured intervals once; `owui.tool_work_ms`
    sums them. Estimates are excluded. Skill loading does not imply execution.
+
+For approved [investigations](https://github.com/BerriAI/lens/blob/v0.13.0/docs/analysis.md)
+and [model signals](https://github.com/BerriAI/lens/blob/v0.13.0/docs/signals.md),
+reuse the Lens server's LiteLLM connection, not a judge in the filter.
+Lens 0.13.0 reads the agent's `input.value` and `output.value` via
+`openinference.span.kind=AGENT`; tool spans use GenAI attributes. Updating
+the filter does not backfill older traces. Developer or Both mode enables
+investigations and Developer signals. Review automatic per-agent schedules
+and budgets before switching modes. Signals have no Lens spending cap;
+saving a judge can send captured steps across the workspace to that provider.
 
 Run `python -m unittest scripts.test_lens_otel` from the repository root.
 Turn state is process-local: use one worker for the pilot. Turns without stable

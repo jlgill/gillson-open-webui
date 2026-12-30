@@ -1,7 +1,7 @@
 """
 title: Lens workspace agent tracing
 description: Agent and tool spans for Lens using Open WebUI's OpenTelemetry provider. Content capture is opt-in.
-version: 0.2.0
+version: 0.2.1
 """
 
 import json
@@ -173,6 +173,8 @@ class Filter:
         agent = str(info.get("id") or model.get("id") or body.get("model") or "unknown")
         name = str(info.get("name") or model.get("name") or agent)
         attrs = {
+            # Lens reads input.value and output.value with its OpenInference decoder.
+            "openinference.span.kind": "AGENT",
             "gen_ai.operation.name": "invoke_agent",
             "gen_ai.agent.id": agent,
             "gen_ai.agent.name": name,
